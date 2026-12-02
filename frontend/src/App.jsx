@@ -1,487 +1,532 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
 
+const API_URL = "http://localhost:5000";
+
 function App() {
-  const fileInputRef = useRef(null);
+  const params = new URLSearchParams(window.location.search);
 
-  const [selectedStory, setSelectedStory] = useState(null);
-  const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
-  const [stories, setStories] = useState([]);
-  const [currentUser, setCurrentUser] = useState(1);
-  const [storyViewers, setStoryViewers] = useState([]);
-  const [showViewers, setShowViewers] = useState(false);
+  const resetToken = params.get("token");
+  const resetEmail = params.get("email");
+  const isResetPage = window.location.pathname === "/reset-password";
 
-  const users = {
-    1: { name: "Rahul", color: "#f97316" },
-    2: { name: "Priya", color: "#3b82f6" },
-    3: { name: "Amit", color: "#10b981" },
-    4: { name: "Sneha", color: "#f43f5e" },
-    5: { name: "Rohit", color: "#8b5cf6" },
-  };
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(
+    localStorage.getItem("storyspace_token")
+  );
 
-  // Fetch and group stories by user
+  const [isSignup, setIsSignup] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [resetComplete, setResetComplete] = useState(false);
+
+  const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+
+  const [form, setForm] = useState({
+    name: "",
+    username: "",
+    email: "",
+    identifier: "",
+    password: "",
+  });
+
+  // Verify saved login session
   useEffect(() => {
-    async function fetchStories() {
-      try {
-        const response = await fetch(
-          "http://localhost:5000/api/stories"
-        );
+    async function checkLogin() {
+      if (isResetPage) {
+        setCheckingSession(false);
+        return;
+      }
 
-        if (!response.ok) {
-          throw new Error("Could not fetch stories");
-        }
+      if (!token) {
+        setCheckingSession(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_URL}/api/auth/me`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
 
         const data = await response.json();
 
-        const groupedStories = Object.values(
-          data.stories.reduce((groups, story) => {
-            const ownerKey = String(story.ownerId);
-
-            const user = users[ownerKey] || {
-              name: "Unknown",
-              color: "#64748b",
-            };
-
-            if (!groups[ownerKey]) {
-              groups[ownerKey] = {
-                id: ownerKey,
-                ownerId: story.ownerId,
-                storyIds: [],
-                name: user.name,
-                color: user.color,
-                media: [],
-              };
-            }
-
-            groups[ownerKey].storyIds.push(story._id);
-
-            groups[ownerKey].media.push(
-              ...story.media.map((item) => ({
-                url: item.url,
-                mediaType: item.mediaType,
-                storyId: story._id,
-              }))
-            );
-
-            return groups;
-          }, {})
-        ).map((story) => ({
-          ...story,
-          mediaUrl: story.media[0]?.url,
-          mediaType: story.media[0]?.mediaType,
-        }));
-
-        setStories(groupedStories);
-      } catch (error) {
-        console.error("Error fetching stories:", error);
-      }
-    }
-
-    fetchStories();
-  }, []);
-
-  // Current media
-  const currentMedia = selectedStory?.media?.[currentMediaIndex];
-
-  // Fetch viewers for the currently displayed media
-  useEffect(() => {
-    if (!selectedStory || !currentMedia?.storyId) {
-      setStoryViewers([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    async function fetchViewers() {
-      setStoryViewers([]);
-
-      try {
-        const response = await fetch(
-          `http://localhost:5000/api/stories/${currentMedia.storyId}/viewers`
-        );
-
         if (!response.ok) {
-          throw new Error("Could not fetch story viewers");
+          throw new Error("Session expired. Please log in again.");
         }
 
-        const data = await response.json();
-
-        if (!cancelled) {
-          setStoryViewers(data.viewers || []);
-        }
-      } catch (error) {
-        console.error("Error fetching viewers:", error);
+        setUser(data.user);
+      } catch (err) {
+        localStorage.removeItem("storyspace_token");
+        setToken(null);
+        setUser(null);
+        setError(err.message);
+      } finally {
+        setCheckingSession(false);
       }
     }
 
-    fetchViewers();
+    checkLogin();
+  }, [token, isResetPage]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedStory, currentMedia?.storyId]);
+  // Handle form input
+  function handleChange(event) {
+    const { name, value } = event.target;
 
-  // Upload multiple images and videos
-  async function handleFileUpload(event) {
-    const files = Array.from(event.target.files).filter(
-      (file) =>
-        file.type.startsWith("image/") ||
-        file.type.startsWith("video/")
-    );
+    setForm((previous) => ({
+      ...previous,
+      [name]: value,
+    }));
+  }
 
-    if (files.length === 0) {
-      alert("Please select an image or video.");
-      return;
-    }
+  // Signup, login, forgot password and reset password
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    setError("");
+    setSuccess("");
+    setLoading(true);
 
     try {
-      const formData = new FormData();
+      let endpoint = "";
+      let requestBody = {};
 
-      formData.append("ownerId", String(currentUser));
-      formData.append("caption", "");
-      formData.append("privacy", "Public");
+      if (isResetPage) {
+        if (!resetToken || !resetEmail) {
+          throw new Error("Invalid password reset link.");
+        }
 
-      files.forEach((file) => {
-        formData.append("media", file);
-      });
+        if (newPassword.length < 6) {
+          throw new Error("Password must contain at least 6 characters.");
+        }
+
+        if (newPassword !== confirmPassword) {
+          throw new Error("Passwords do not match.");
+        }
+
+        endpoint = "reset-password";
+
+        requestBody = {
+          token: resetToken,
+          email: resetEmail,
+          password: newPassword,
+        };
+      } else if (isForgotPassword) {
+        endpoint = "forgot-password";
+
+        requestBody = {
+          email: form.email,
+        };
+      } else {
+        endpoint = isSignup ? "register" : "login";
+
+        requestBody = isSignup
+          ? {
+              name: form.name,
+              username: form.username,
+              email: form.email,
+              password: form.password,
+            }
+          : {
+              identifier: form.identifier,
+              password: form.password,
+            };
+      }
 
       const response = await fetch(
-        "http://localhost:5000/api/stories",
+        `${API_URL}/api/auth/${endpoint}`,
         {
           method: "POST",
-          body: formData,
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(requestBody),
         }
       );
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.message || "Upload failed");
+        throw new Error(data.message || "Something went wrong.");
       }
 
-      const savedStory = data.story;
-      const selectedUser = users[currentUser];
+      if (isResetPage) {
+        setResetComplete(true);
+        setNewPassword("");
+        setConfirmPassword("");
+        setSuccess(data.message);
+      } else if (isForgotPassword) {
+        setSuccess(data.message);
+      } else {
+        localStorage.setItem("storyspace_token", data.token);
 
-      const newMedia = savedStory.media.map((item) => ({
-        url: item.url,
-        mediaType: item.mediaType,
-        storyId: savedStory._id,
-      }));
-
-      setStories((previousStories) => {
-        const existingUserStory = previousStories.find(
-          (story) =>
-            String(story.ownerId) === String(currentUser)
-        );
-
-        if (existingUserStory) {
-          return previousStories.map((story) =>
-            String(story.ownerId) === String(currentUser)
-              ? {
-                  ...story,
-                  storyIds: [
-                    savedStory._id,
-                    ...story.storyIds,
-                  ],
-                  media: [...newMedia, ...story.media],
-                  mediaUrl: newMedia[0]?.url,
-                  mediaType: newMedia[0]?.mediaType,
-                }
-              : story
-          );
-        }
-
-        const newStory = {
-          id: String(currentUser),
-          ownerId: currentUser,
-          storyIds: [savedStory._id],
-          name: selectedUser.name,
-          color: selectedUser.color,
-          media: newMedia,
-          mediaUrl: newMedia[0]?.url,
-          mediaType: newMedia[0]?.mediaType,
-        };
-
-        return [...previousStories, newStory];
-      });
-
-      alert("Story uploaded successfully!");
-    } catch (error) {
-      console.error("Story upload error:", error);
-      alert(error.message);
+        setToken(data.token);
+        setUser(data.user);
+        setError("");
+      }
+    } catch (err) {
+      setError(err.message);
     } finally {
-      event.target.value = "";
+      setLoading(false);
     }
   }
 
-  // Open story
-  function openStory(story) {
-    setSelectedStory(story);
-    setCurrentMediaIndex(0);
-    setStoryViewers([]);
-    setShowViewers(false);
+  // Switch between signup and login
+  function switchAuthMode() {
+    setIsSignup((previous) => !previous);
+    setIsForgotPassword(false);
+    setShowPassword(false);
+    setError("");
+    setSuccess("");
+
+    setForm({
+      name: "",
+      username: "",
+      email: "",
+      identifier: "",
+      password: "",
+    });
   }
 
-  // Close story
-  function closeStory() {
-    setSelectedStory(null);
-    setCurrentMediaIndex(0);
-    setStoryViewers([]);
-    setShowViewers(false);
+  // Open forgot password screen
+  function openForgotPassword() {
+    setIsForgotPassword(true);
+    setIsSignup(false);
+    setError("");
+    setSuccess("");
+
+    setForm((previous) => ({
+      ...previous,
+      email: previous.identifier.includes("@")
+        ? previous.identifier
+        : "",
+    }));
   }
 
-  // Next photo or video
-  function nextMedia() {
-    if (
-      currentMediaIndex <
-      selectedStory.media.length - 1
-    ) {
-      setCurrentMediaIndex((previous) => previous + 1);
-      setShowViewers(false);
-    } else {
-      closeStory();
-    }
+  // Return to login
+  function backToLogin() {
+    setIsForgotPassword(false);
+    setIsSignup(false);
+    setError("");
+    setSuccess("");
   }
 
-  // Previous photo or video
-  function previousMedia() {
-    if (currentMediaIndex > 0) {
-      setCurrentMediaIndex((previous) => previous - 1);
-      setShowViewers(false);
-    }
+  // Logout
+  function handleLogout() {
+    localStorage.removeItem("storyspace_token");
+
+    setToken(null);
+    setUser(null);
+    setShowPassword(false);
+    setError("");
+    setSuccess("");
+
+    setForm({
+      name: "",
+      username: "",
+      email: "",
+      identifier: "",
+      password: "",
+    });
   }
 
+  if (checkingSession) {
+    return (
+      <div className="auth-page">
+        <h2>Loading StorySpace...</h2>
+      </div>
+    );
+  }
+
+  // RESET PASSWORD PAGE
+  if (isResetPage) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <h1 className="auth-logo">StorySpace</h1>
+
+          {resetComplete ? (
+            <>
+              <h2>Password Updated!</h2>
+
+              <p className="auth-subtitle">
+                Your password has been changed successfully.
+                You can now log in using your new password.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+              >
+                Back to Login
+              </button>
+            </>
+          ) : (
+            <>
+              <h2>Reset Your Password</h2>
+
+              <p className="auth-subtitle">
+                Create a new password for your StorySpace account.
+              </p>
+
+              {!resetToken || !resetEmail ? (
+                <p className="auth-error">
+                  Invalid password reset link. Please request a new link.
+                </p>
+              ) : (
+                <form onSubmit={handleSubmit}>
+                  <div className="password-wrapper">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="New password"
+                      value={newPassword}
+                      onChange={(event) =>
+                        setNewPassword(event.target.value)
+                      }
+                      minLength={6}
+                      required
+                    />
+
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      onClick={() =>
+                        setShowPassword((previous) => !previous)
+                      }
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+
+                  <div className="password-wrapper">
+                    <input
+                      type={
+                        showConfirmPassword ? "text" : "password"
+                      }
+                      placeholder="Confirm new password"
+                      value={confirmPassword}
+                      onChange={(event) =>
+                        setConfirmPassword(event.target.value)
+                      }
+                      minLength={6}
+                      required
+                    />
+
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      onClick={() =>
+                        setShowConfirmPassword((previous) => !previous)
+                      }
+                    >
+                      {showConfirmPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+
+                  {error && (
+                    <p className="auth-error">{error}</p>
+                  )}
+
+                  <button type="submit" disabled={loading}>
+                    {loading ? "Updating..." : "Reset Password"}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // LOGIN AND SIGNUP PAGE
+  if (!user) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <h1 className="auth-logo">StorySpace</h1>
+
+          <p className="auth-subtitle">
+            {isForgotPassword
+              ? "Recover access to your StorySpace account"
+              : isSignup
+              ? "Create an account to join StorySpace"
+              : "Log in to connect with your friends"}
+          </p>
+
+          <form onSubmit={handleSubmit}>
+            {isForgotPassword ? (
+              <input
+                type="email"
+                name="email"
+                placeholder="Enter your registered email"
+                value={form.email}
+                onChange={handleChange}
+                required
+                autoComplete="email"
+              />
+            ) : isSignup ? (
+              <>
+                <input
+                  type="text"
+                  name="name"
+                  placeholder="Full name"
+                  value={form.name}
+                  onChange={handleChange}
+                  required
+                />
+
+                <input
+                  type="text"
+                  name="username"
+                  placeholder="Create username"
+                  value={form.username}
+                  onChange={handleChange}
+                  required
+                  autoComplete="username"
+                />
+
+                <input
+                  type="email"
+                  name="email"
+                  placeholder="Email address"
+                  value={form.email}
+                  onChange={handleChange}
+                  required
+                  autoComplete="email"
+                />
+              </>
+            ) : (
+              <input
+                type="text"
+                name="identifier"
+                placeholder="Username or email"
+                value={form.identifier}
+                onChange={handleChange}
+                required
+                autoComplete="username"
+              />
+            )}
+
+            {!isForgotPassword && (
+              <div className="password-wrapper">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  name="password"
+                  placeholder={
+                    isSignup ? "Create password" : "Password"
+                  }
+                  value={form.password}
+                  onChange={handleChange}
+                  required
+                  minLength={isSignup ? 6 : undefined}
+                  autoComplete={
+                    isSignup ? "new-password" : "current-password"
+                  }
+                />
+
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() =>
+                    setShowPassword((previous) => !previous)
+                  }
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+            )}
+
+            {error && (
+              <p className="auth-error">{error}</p>
+            )}
+
+            {success && (
+              <p className="auth-success">{success}</p>
+            )}
+
+            <button type="submit" disabled={loading}>
+              {loading
+                ? "Please wait..."
+                : isForgotPassword
+                ? "Send Reset Link"
+                : isSignup
+                ? "Sign Up"
+                : "Log In"}
+            </button>
+          </form>
+
+          {!isSignup && !isForgotPassword && (
+            <div className="auth-switch">
+              <button
+                type="button"
+                onClick={openForgotPassword}
+              >
+                Forgot Password?
+              </button>
+            </div>
+          )}
+
+          {isForgotPassword ? (
+            <div className="auth-switch">
+              Remember your password?
+
+              <button type="button" onClick={backToLogin}>
+                Log In
+              </button>
+            </div>
+          ) : (
+            <div className="auth-switch">
+              {isSignup
+                ? "Already have an account?"
+                : "Don't have an account?"}
+
+              <button type="button" onClick={switchAuthMode}>
+                {isSignup ? "Log In" : "Sign Up"}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPORARY HOME SCREEN
   return (
     <div className="app">
       <header className="navbar">
         <h1>StorySpace</h1>
-        <span>Stories & Analytics</span>
+
+        <button
+          className="logout-button"
+          onClick={handleLogout}
+        >
+          Log Out
+        </button>
       </header>
 
       <main className="main-content">
-        <h2>Stories</h2>
-
-        <div className="user-selector">
-          <label htmlFor="userSelect">Select User: </label>
-
-          <select
-            id="userSelect"
-            value={currentUser}
-            onChange={(event) =>
-              setCurrentUser(Number(event.target.value))
-            }
-          >
-            <option value={1}>Rahul</option>
-            <option value={2}>Priya</option>
-            <option value={3}>Amit</option>
-            <option value={4}>Sneha</option>
-            <option value={5}>Rohit</option>
-          </select>
-        </div>
+        <h2>Welcome, {user.name}!</h2>
 
         <p className="subtitle">
-          See what's happening today
+          @{user.username}
         </p>
 
-        <input
-          type="file"
-          accept="image/*,video/*"
-          multiple
-          ref={fileInputRef}
-          onChange={handleFileUpload}
-          hidden
-        />
-
-        <div className="stories-container">
-          <div
-            className="story-item"
-            onClick={() => fileInputRef.current.click()}
-          >
-            <div className="story-circle add-circle">
-              <span>+</span>
-            </div>
-            <p>Add Story</p>
-          </div>
-
-          {stories.map((story) => (
-            <div
-              className="story-item"
-              key={story.id}
-              onClick={() => openStory(story)}
-            >
-              <div className="story-circle">
-                {story.mediaUrl ? (
-                  story.mediaType === "image" ? (
-                    <img src={story.mediaUrl} alt="Story" />
-                  ) : (
-                    <video src={story.mediaUrl} muted />
-                  )
-                ) : (
-                  <div
-                    className="story-avatar"
-                    style={{ backgroundColor: story.color }}
-                  >
-                    {story.name.charAt(0)}
-                  </div>
-                )}
-              </div>
-
-              <p>{story.name}</p>
-            </div>
-          ))}
-        </div>
+        <p>
+          Your account is successfully connected to StorySpace.
+        </p>
       </main>
-
-      {/* Story Viewer */}
-      {selectedStory && (
-        <div
-          className="story-viewer"
-          onClick={closeStory}
-        >
-          <button
-            className="close-button"
-            onClick={closeStory}
-          >
-            ×
-          </button>
-
-          <div
-            className="story-content"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h3>{selectedStory.name}'s Story</h3>
-
-            <div className="story-progress">
-              {selectedStory.media.map((item, index) => (
-                <div
-                  key={index}
-                  className="progress-segment"
-                  style={{
-                    backgroundColor:
-                      index <= currentMediaIndex
-                        ? "#ffffff"
-                        : "#777777",
-                  }}
-                />
-              ))}
-            </div>
-
-            {currentMedia ? (
-              <div className="story-media-wrapper">
-                {currentMedia.mediaType === "image" ? (
-                  <img
-                    src={currentMedia.url}
-                    alt="Story"
-                  />
-                ) : (
-                  <video
-                    key={currentMedia.url}
-                    src={currentMedia.url}
-                    autoPlay
-                    playsInline
-                  />
-                )}
-
-                <div
-                  className="story-tap-left"
-                  onClick={previousMedia}
-                />
-
-                <div
-                  className="story-tap-right"
-                  onClick={nextMedia}
-                />
-              </div>
-            ) : (
-              <div
-                className="placeholder-story"
-                style={{
-                  backgroundColor: selectedStory.color,
-                }}
-              >
-                {selectedStory.name}
-              </div>
-            )}
-
-            {/* Instagram-style viewer button */}
-            <div className="story-bottom-bar">
-              <button
-                className="viewer-toggle"
-                onClick={() =>
-                  setShowViewers((previous) => !previous)
-                }
-                aria-label="Show story viewers"
-                title="Viewers"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="24"
-                  height="24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-
-                <span>{storyViewers.length}</span>
-              </button>
-            </div>
-
-            {/* Viewer list - visible after clicking eye icon */}
-            {showViewers && (
-              <div
-                className="story-viewers"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className="viewer-panel-header">
-                  <h4>Views</h4>
-
-                  <button
-                    className="viewer-panel-close"
-                    onClick={() => setShowViewers(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-
-                {storyViewers.length > 0 ? (
-                  storyViewers.map((viewer) => (
-                    <div
-                      className="viewer-item"
-                      key={viewer.userId}
-                    >
-                      {viewer.profilePicture ? (
-                        <img
-                          src={viewer.profilePicture}
-                          alt={viewer.name}
-                          className="viewer-avatar"
-                        />
-                      ) : (
-                        <div className="viewer-avatar viewer-avatar-fallback">
-                          {viewer.name?.charAt(0)?.toUpperCase() || "?"}
-                        </div>
-                      )}
-
-                      <div className="viewer-details">
-                        <strong>{viewer.name}</strong>
-                        <span>@{viewer.username}</span>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="no-viewers">
-                    No viewers yet.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

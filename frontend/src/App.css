@@ -449,3 +449,134 @@ body {
     border-radius: 14px 14px 0 0;
   }
 }
+
+/* =========================
+   AUTHENTICATION
+========================= */
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: #fafafa;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 390px;
+  padding: 35px 30px;
+  background: white;
+  border: 1px solid #dbdbdb;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.auth-logo {
+  font-size: 34px;
+  font-weight: 800;
+  margin-bottom: 10px;
+  background: linear-gradient(45deg, #833ab4, #e1306c, #f77737);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.auth-subtitle {
+  color: #737373;
+  font-size: 13px;
+  margin-bottom: 25px;
+}
+
+.auth-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card input {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid #dbdbdb;
+  border-radius: 6px;
+  background: #fafafa;
+  color: #262626;
+  -webkit-text-fill-color: #262626;
+  font-size: 14px;
+  outline: none;
+}
+
+.auth-card input::placeholder {
+  color: #8e8e8e;
+  opacity: 1;
+}
+
+.auth-card input:focus {
+  border-color: #a855c9;
+}
+
+.auth-card form > button {
+  padding: 12px;
+  border: none;
+  border-radius: 7px;
+  background: #833ab4;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-card form > button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-error {
+  color: #e1306c;
+  font-size: 13px;
+  text-align: left;
+}
+
+.auth-switch {
+  margin-top: 25px;
+  font-size: 13px;
+  color: #737373;
+}
+
+.auth-switch button {
+  border: none;
+  background: transparent;
+  color: #833ab4;
+  font-weight: bold;
+  margin-left: 5px;
+  cursor: pointer;
+}
+
+.logout-button {
+  padding: 9px 16px;
+  background: #833ab4;
+  color: white;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.password-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.password-wrapper input {
+  padding-right: 65px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: #833ab4;
+  font-weight: bold;
+  cursor: pointer;
+}

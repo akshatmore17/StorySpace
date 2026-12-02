@@ -1,6 +1,8 @@
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const sendEmail = require("../config/email");
 
 // REGISTER
 const registerUser = async (req, res) => {
@@ -19,10 +21,13 @@ const registerUser = async (req, res) => {
       });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase();
+
     const existingUser = await User.findOne({
       $or: [
-        { email: email.toLowerCase() },
-        { username: username.toLowerCase() },
+        { email: cleanEmail },
+        { username: cleanUsername },
       ],
     });
 
@@ -35,9 +40,9 @@ const registerUser = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 12);
 
     const user = await User.create({
-      name,
-      username: username.toLowerCase(),
-      email: email.toLowerCase(),
+      name: name.trim(),
+      username: cleanUsername,
+      email: cleanEmail,
       password: hashedPassword,
     });
 
@@ -47,7 +52,7 @@ const registerUser = async (req, res) => {
       { expiresIn: "7d" }
     );
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Account created successfully",
       token,
       user: {
@@ -60,30 +65,38 @@ const registerUser = async (req, res) => {
     });
   } catch (error) {
     console.error("Registration error:", error);
-    res.status(500).json({
+
+    return res.status(500).json({
       message: "Unable to create account",
     });
   }
 };
 
-// LOGIN
+// LOGIN WITH USERNAME OR EMAIL
 const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { identifier, email, username, password } = req.body;
 
-    if (!email || !password) {
+    const loginIdentifier = (
+      identifier || email || username || ""
+    ).trim().toLowerCase();
+
+    if (!loginIdentifier || !password) {
       return res.status(400).json({
-        message: "Email and password are required",
+        message: "Username or email and password are required",
       });
     }
 
     const user = await User.findOne({
-      email: email.toLowerCase(),
+      $or: [
+        { email: loginIdentifier },
+        { username: loginIdentifier },
+      ],
     }).select("+password");
 
-    if (!user) {
+    if (!user || !user.password) {
       return res.status(401).json({
-        message: "Invalid email or password",
+        message: "Invalid username/email or password",
       });
     }
 
@@ -94,7 +107,7 @@ const loginUser = async (req, res) => {
 
     if (!isPasswordCorrect) {
       return res.status(401).json({
-        message: "Invalid email or password",
+        message: "Invalid username/email or password",
       });
     }
 
@@ -104,7 +117,7 @@ const loginUser = async (req, res) => {
       { expiresIn: "7d" }
     );
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Login successful",
       token,
       user: {
@@ -117,8 +130,157 @@ const loginUser = async (req, res) => {
     });
   } catch (error) {
     console.error("Login error:", error);
-    res.status(500).json({
+
+    return res.status(500).json({
       message: "Unable to login",
+    });
+  }
+};
+
+// FORGOT PASSWORD
+const forgotPassword = async (req, res) => {
+  try {
+    const email = req.body.email?.trim().toLowerCase();
+
+    if (!email) {
+      return res.status(400).json({
+        message: "Please enter your registered email",
+      });
+    }
+
+    const user = await User.findOne({ email });
+
+    // Use the same response whether the account exists or not.
+    const responseMessage =
+      "If an account exists with this email, a reset link will be sent.";
+
+    if (!user) {
+      return res.status(200).json({
+        message: responseMessage,
+      });
+    }
+
+    // Generate a secure random token.
+    const resetToken = crypto.randomBytes(32).toString("hex");
+
+    // Store only the hashed token in MongoDB.
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+
+    user.resetPasswordToken = hashedToken;
+    user.resetPasswordExpires = Date.now() + 15 * 60 * 1000;
+
+    await user.save();
+
+    const resetURL =
+      `${process.env.FRONTEND_URL}/reset-password` +
+      `?token=${resetToken}&email=${encodeURIComponent(email)}`;
+
+    try {
+      await sendEmail({
+        to: email,
+        subject: "StorySpace Password Reset",
+        html: `
+          <div style="font-family: Arial, sans-serif; padding: 20px;">
+            <h2>StorySpace Password Reset</h2>
+            <p>We received a request to reset your password.</p>
+            <p>Click the button below to create a new password.</p>
+
+            <a href="${resetURL}"
+              style="
+                display: inline-block;
+                padding: 12px 24px;
+                background: #0095f6;
+                color: white;
+                text-decoration: none;
+                border-radius: 6px;
+              ">
+              Reset Password
+            </a>
+
+            <p>This link expires in 15 minutes.</p>
+            <p>If you did not request this, you can ignore this email.</p>
+          </div>
+        `,
+      });
+    } catch (emailError) {
+      // Remove the unused token if sending the email fails.
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpires = undefined;
+      await user.save();
+
+      throw emailError;
+    }
+
+    return res.status(200).json({
+      message: responseMessage,
+    });
+  } catch (error) {
+    console.error("Forgot password error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to send password reset email",
+    });
+  }
+};
+
+// RESET PASSWORD
+const resetPassword = async (req, res) => {
+  try {
+    const { token, email, password } = req.body;
+
+    if (!token || !email || !password) {
+      return res.status(400).json({
+        message: "Token, email and new password are required",
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        message: "Password must contain at least 6 characters",
+      });
+    }
+
+    // Hash the token received from the reset link.
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(token)
+      .digest("hex");
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Find account with a valid, unexpired reset token.
+    const user = await User.findOne({
+      email: cleanEmail,
+      resetPasswordToken: hashedToken,
+      resetPasswordExpires: { $gt: Date.now() },
+    }).select("+resetPasswordToken +resetPasswordExpires");
+
+    if (!user) {
+      return res.status(400).json({
+        message: "Reset link is invalid or has expired",
+      });
+    }
+
+    // Hash and save the new password.
+    user.password = await bcrypt.hash(password, 12);
+
+    // Make the reset link unusable after successful reset.
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+
+    await user.save();
+
+    return res.status(200).json({
+      message: "Password reset successful. You can now log in.",
+    });
+  } catch (error) {
+    console.error("Reset password error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to reset password",
     });
   }
 };
@@ -126,4 +288,6 @@ const loginUser = async (req, res) => {
 module.exports = {
   registerUser,
   loginUser,
+  forgotPassword,
+  resetPassword,
 };

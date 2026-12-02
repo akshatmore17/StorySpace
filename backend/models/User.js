@@ -23,8 +23,6 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Optional in the schema to support existing users.
-    // Registration will require a valid email.
     email: {
       type: String,
       lowercase: true,
@@ -33,9 +31,21 @@ const userSchema = new mongoose.Schema(
       unique: true,
     },
 
-    // Optional for legacy users; registration will require a password.
     password: {
       type: String,
+      select: false,
+    },
+
+    // Password reset fields
+    resetPasswordToken: {
+      type: String,
+      default: undefined,
+      select: false,
+    },
+
+    resetPasswordExpires: {
+      type: Date,
+      default: undefined,
       select: false,
     },
 
